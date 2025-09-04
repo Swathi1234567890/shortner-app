@@ -1,0 +1,238 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { BrowserRouter, Routes, Route, useNavigate, useParams, Link } from "react-router-dom";
+
+// ---------- Utilities ----------
+const STORAGE_KEY = "url_shortener_links_v1";
+
+function loadLinks() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLinks(links) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(links));
+}
+
+function isValidUrl(url) {
+  try {
+    // Allow missing protocol; we'll normalize later
+    const candidate = url.match(/^https?:\/\//i) ? url : `https://${url}`;
+    const u = new URL(candidate);
+    return !!u.hostname && !!u.protocol;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeUrl(url) {
+  if (!url) return url;
+  return url.match(/^https?:\/\//i) ? url : `https://${url}`;
+}
+
+function generateSlug(length = 6) {
+  const alphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no confusing chars
+  let s = "";
+  for (let i = 0; i < length; i++) s += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return s;
+}
+
+function useLinks() {
+  const [links, setLinks] = useState(loadLinks);
+  useEffect(() => saveLinks(links), [links]);
+  return [links, setLinks];
+}
+
+// ---------- Pages ----------
+function ShortenPage() {
+  const [links, setLinks] = useLinks();
+  const [longUrl, setLongUrl] = useState("");
+  const [alias, setAlias] = useState("");
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+
+  const base = useMemo(() => window.location.origin, []);
+
+  function codeExists(code) {
+    return links.some(l => l.code.toLowerCase() === code.toLowerCase());
+  }
+
+  function addLink(e) {
+    e.preventDefault();
+    setError("");
+
+    if (!longUrl.trim()) {
+      setError("Enter a URL to shorten");
+      return;
+    }
+    if (!isValidUrl(longUrl.trim())) {
+      setError("That doesn't look like a valid URL");
+      return;
+    }
+
+    let code = (alias || "").trim();
+    if (code) {
+      if (!/^[a-zA-Z0-9_-]{3,20}$/.test(code)) {
+        setError("Alias must be 3–20 chars: letters, numbers, - or _");
+        return;
+      }
+      if (codeExists(code)) {
+        setError("That alias is already taken");
+        return;
+      }
+    } else {
+      // generate a fresh unique code
+      do { code = generateSlug(); } while (codeExists(code));
+    }
+
+    const item = {
+      code,
+      url: normalizeUrl(longUrl.trim()),
+      createdAt: Date.now(),
+      clicks: 0,
+    };
+    setLinks([item, ...links]);
+    setLongUrl("");
+    setAlias("");
+    setToast("Short link created!");
+    setTimeout(() => setToast(""), 2000);
+  }
+
+  function copyToClipboard(text) {
+    navigator.clipboard.writeText(text).then(() => {
+      setToast("Copied to clipboard");
+      setTimeout(() => setToast(""), 1500);
+    });
+  }
+
+  function remove(code) {
+    setLinks(links.filter(l => l.code !== code));
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 text-gray-900">
+      <header className="sticky top-0 z-10 bg-white/90 backdrop-blur border-b">
+        <div className="max-w-4xl mx-auto p-4 flex items-center justify-between">
+          <Link to="/" className="font-bold text-xl">LinkLite</Link>
+          <a href="https://github.com/" target="_blank" rel="noreferrer" className="text-sm opacity-70 hover:opacity-100">GitHub</a>
+        </div>
+      </header>
+
+      <main className="max-w-4xl mx-auto p-4">
+        <div className="bg-white rounded-2xl shadow p-6 mt-6">
+          <h1 className="text-2xl font-semibold mb-2">Shorten a URL</h1>
+          <p className="text-sm text-gray-600 mb-4">Paste a long link and optionally set a custom alias.</p>
+
+          <form onSubmit={addLink} className="grid gap-3 sm:grid-cols-[1fr,200px,120px]">
+            <input
+              value={longUrl}
+              onChange={e => setLongUrl(e.target.value)}
+              placeholder="https://example.com/super/long/path..."
+              className="border rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <input
+              value={alias}
+              onChange={e => setAlias(e.target.value)}
+              placeholder="custom-alias (optional)"
+              className="border rounded-xl p-3 outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <button type="submit" className="bg-blue-600 text-white rounded-xl px-4 py-3 hover:bg-blue-700 transition">Shorten</button>
+          </form>
+
+          {error && <div className="mt-3 text-sm text-red-600">{error}</div>}
+          {toast && <div className="mt-3 text-sm text-green-700">{toast}</div>}
+        </div>
+
+        <section className="mt-8">
+          <h2 className="text-lg font-medium mb-3">Your links</h2>
+          {links.length === 0 ? (
+            <div className="text-sm text-gray-600">No links yet. Create one above!</div>
+          ) : (
+            <ul className="space-y-3">
+              {links.map(({ code, url, createdAt, clicks }) => {
+                const short = `${base}/${code}`;
+                return (
+                  <li key={code} className="bg-white rounded-xl shadow p-4 flex flex-col sm:flex-row sm:items-center sm:gap-4">
+                    <div className="flex-1 min-w-0">
+                      <div className="font-mono text-sm break-all"><a className="text-blue-700 hover:underline" href={short} target="_blank" rel="noreferrer">{short}</a></div>
+                      <div className="text-xs text-gray-600 truncate">→ {url}</div>
+                      <div className="text-[11px] text-gray-500 mt-1">{new Date(createdAt).toLocaleString()} · {clicks} clicks</div>
+                    </div>
+                    <div className="mt-3 sm:mt-0 flex gap-2">
+                      <button onClick={() => copyToClipboard(short)} className="px-3 py-2 rounded-lg border hover:bg-gray-50">Copy</button>
+                      <button onClick={() => navigator.share ? navigator.share({ url: short, title: "Short link" }) : copyToClipboard(short)} className="px-3 py-2 rounded-lg border hover:bg-gray-50">Share</button>
+                      <button onClick={() => remove(code)} className="px-3 py-2 rounded-lg border hover:bg-red-50 text-red-600">Delete</button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <div className="mt-10 text-xs text-gray-500">
+          <p>Tip: This demo stores links in your browser (localStorage). To wire it to a real backend, see the inline comments in <code>RedirectPage</code> and <code>createShortLink</code> below.</p>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+// A route that reads the code from the URL and redirects to the long link.
+function RedirectPage() {
+  const { code } = useParams();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const links = loadLinks();
+    const item = links.find(l => l.code.toLowerCase() === String(code || "").toLowerCase());
+    if (item) {
+      // increment click count then redirect
+      const updated = links.map(l => l.code === item.code ? { ...l, clicks: (l.clicks || 0) + 1 } : l);
+      saveLinks(updated);
+      window.location.replace(item.url);
+    } else {
+      // If you have a backend, fetch the long URL here:
+      // fetch(`/api/links/${code}`).then(r => r.json()).then(({ url }) => window.location.replace(url))
+      // .catch(() => navigate("/", { replace: true }));
+      const t = setTimeout(() => navigate("/", { replace: true }), 2000);
+      return () => clearTimeout(t);
+    }
+  }, [code, navigate]);
+
+  return (
+    <div className="min-h-screen grid place-items-center">
+      <div className="text-center">
+        <div className="text-xl font-semibold">Redirecting…</div>
+        <div className="text-sm text-gray-600 mt-2">If nothing happens, <Link to="/" className="text-blue-600 underline">go back</Link>.</div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- App Shell with Routes ----------
+export default function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<ShortenPage />} />
+        <Route path=":code" element={<RedirectPage />} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
+function NotFound() {
+  return (
+    <div className="min-h-screen grid place-items-center">
+      <div className="text-center">
+        <div className="text-2xl font-bold">404</div>
+        <div className="text-sm text-gray-600 mt-2">Page not found. <Link to="/" className="text-blue-600 underline">Home</Link></div>
+      </div>
+    </div>
+  );
+}
